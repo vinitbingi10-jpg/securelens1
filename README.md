@@ -1,130 +1,145 @@
-# Secure Lens — Complete AI-Powered Web Security Platform
+# Secure Lens
 
-Secure Lens is an enterprise-grade web application security assessment platform built for website owners, authorized developers, and security engineers to discover, understand, prioritize, and remediate web vulnerabilities with AI-grounded engineering guidance.
+Secure Lens helps you check a website for security problems and shows you how to fix them.
+
+It's built for website owners, developers and security engineers. You give it a website you're allowed to test, it runs a set of safe checks, and it explains what it found. AI then suggests fixes you can apply.
+
+**Live website:** https://securelens1-repo.netlify.app/
+
+> Only scan websites that you own or have written permission to test.
 
 ---
 
-## 1. Architecture Overview
+## What it does
 
-Secure Lens coordinates multiple defensive scanning engines, normalizes security alerts, eliminates duplicate reports, and integrates server-side AI (via `@google/genai`) to generate remediation code (Nginx, Apache, Express, Caddy) and CLI verification curl commands.
+1. Scans a website using several security checks.
+2. Combines the results and removes duplicates.
+3. Helps you see which problems to deal with first.
+4. Uses AI to suggest fixes for Nginx, Apache, Express and Caddy.
+5. Gives you `curl` commands to check that a fix worked.
+6. Creates a report you can share.
+
+---
+
+## What it checks
+
+| Check | What it looks for |
+|---|---|
+| **Headers and cookies** | Missing or weak browser protections (such as HSTS, CSP and clickjacking protection), unsafe cookie settings, and server details that are exposed |
+| **HTTPS certificate (testssl adapter)** | Expired or untrusted certificates, TLS versions and weak encryption |
+| **Technology detection (WhatWeb)** | What the site is built with, such as WordPress, Shopify, React or Next.js |
+| **Passive checks (OWASP ZAP adapter)** | Forms without CSRF protection, insecure content on HTTPS pages, exposed `.git` or `.env` files, and what `robots.txt` reveals |
+| **Configuration checks (Nuclei)** | Risky CORS settings, open folder listings and public API documentation |
+| **Port check (Nmap, optional)** | Whether web ports 80, 443, 8080 and 8443 are open |
+
+These checks are designed to be gentle. They don't try to break into or damage the site.
+
+---
+
+## How it works
 
 ```
-                      +---------------------------------------+
-                      |       Secure Lens Frontend (React)    |
-                      |   Dashboard • Scans • AI Copilot      |
-                      +-------------------+-------------------+
-                                          |
-                                    REST API (JSON)
-                                          |
-                      +-------------------+-------------------+
-                      |       Secure Lens Express Backend     |
-                      |  SSRF Guard • Orchestrator • Auth     |
-                      +--+--------+--------+---------+--------+
-                         |        |        |         |
-    +--------------------+  +-----+---+  +-+-----+  ++----------------+
-    | HTTP Security Headers | testssl |  | WhatWeb  |  OWASP ZAP /    |
-    | & Cookie Inspector   | TLS/SSL |  | Finger-  |  Nuclei Safe    |
-    |                      | Certs   |  | printing |  Templates      |
-    +----------------------+---------+  +---------+  +----------------+
-                                          |
-                               +----------+----------+
-                               |  Google AI Engine   |
-                               |  (gemini-3.8-flash) |
-                               +---------------------+
+React frontend (dashboard, scans, AI Copilot)
+                  |
+              REST API
+                  |
+Express backend (login, safety checks, scan manager)
+                  |
+          +-------+-------+
+          |               |
+   Security checks    Google Gemini
+                     (AI suggestions)
 ```
 
-### Integrated Security Engines:
-1. **HTTP Security Headers & Policy Inspector**: Evaluates HSTS (`Strict-Transport-Security`), Content Security Policy (`CSP`), `X-Frame-Options` (Clickjacking), `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, Cookie flags (`Secure`, `HttpOnly`, `SameSite`), and server banner disclosures.
-2. **TLS / SSL Certificate Inspector (testssl adapter)**: Native TLS handshake engine inspecting X.509 certificate chains, expiration date windows, Subject Alternative Names (SAN), negotiated protocol versions (TLS 1.2, TLS 1.3), untrusted CAs, and weak cipher suites.
-3. **WhatWeb Technology Fingerprinter**: Analyzes response headers, DOM markers, script tags, CMS identifiers (WordPress, Drupal, Shopify), and front-end frameworks (React, Vue, Next.js).
-4. **OWASP ZAP Passive Rules Adapter**: Non-destructive passive checks for unauthenticated state-changing POST forms lacking anti-CSRF tokens, passive mixed content on HTTPS endpoints, exposed Git repositories (`/.git/HEAD`), sensitive environment secrets (`/.env`), and `robots.txt` disclosures.
-5. **Nuclei Non-Intrusive Engine**: Curated non-destructive configuration templates detecting CORS arbitrary origin reflection with credentials, open directory indexing (`Index of /`), and exposed Swagger / OpenAPI specifications.
-6. **Nmap Safe Network Port Scanner (Opt-In Profile)**: Conservative TCP connect probes against standard web ports (80, 443, 8080, 8443) with strict 1200ms socket timeouts and no exploit scripts.
+---
+
+## Built-in safety
+
+Someone could try to misuse a scanner to reach private systems (this is called SSRF). Secure Lens guards against this:
+
+- **Private addresses are blocked**, including your own machine, internal networks and cloud metadata services.
+- **Sensitive ports are blocked**, such as those used by SSH, email and databases.
+- **Addresses are checked twice**, when a scan is created and again just before connecting. This protects against DNS rebinding, where a domain switches to a private address.
+- **Permission is required.** A scan won't start until you confirm that you're authorized to test the site.
 
 ---
 
-## 2. Security Boundaries & SSRF Defense
+## Run it on your computer
 
-Secure Lens strictly blocks Server-Side Request Forgery (SSRF) and DNS rebinding attacks:
-- **Private Subnets Blocked**: All loopback (`127.0.0.0/8`, `::1`), Class A/B/C private ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), Carrier-Grade NAT (`100.64.0.0/10`), Link-Local (`169.254.0.0/16`), and Cloud Metadata endpoints (`169.254.169.254`, `metadata.google.internal`).
-- **Dangerous Ports Filtered**: Restricted service ports (SSH 22, Telnet 23, SMTP 25, MySQL 3306, Postgres 5432, Redis 6379, MongoDB 27017) are blocked.
-- **DNS Re-Validation**: Destination IP addresses are resolved and verified both at scan creation and immediately prior to socket connections to eliminate DNS-rebinding windows.
-- **Mandatory Authorization Consent**: Scans cannot be executed without checking the explicit ownership and authorization declaration.
+**You need:** Node.js 18 or newer, npm or pnpm, and a Gemini API key.
 
----
-
-## 3. Mandatory AI Key & Configuration
-
-Secure Lens connects to Google Gemini / Gemma via the `@google/genai` TypeScript SDK on the server:
-- Model: `gemini-3.8-flash` (or custom `AI_MODEL`).
-- Environment variable: `GEMINI_API_KEY` (configured in server `.env` or system environment).
-- Secret Safety: The API key is **never** sent to the client, exposed in browser storage, or echoed in logs.
-
-### Testing AI Connection:
-In **Settings > AI Security Engine Status**, click **Test AI Connection** to verify roundtrip latency and connectivity without exposing secrets.
-
----
-
-## 4. Running the Platform Locally
-
-### Prerequisites:
-- Node.js 18.0.0+ or Node 20.x+
-- npm or pnpm
-
-### Setup:
 ```bash
-# 1. Clone the repository
+# 1. Download the project
 git clone <repository_url>
 cd secure-lens
 
-# 2. Install dependencies
+# 2. Install the packages
 npm install
 
-# 3. Create .env file with your Gemini API Key
+# 3. Create your settings file
 cp .env.example .env
-# Edit .env and set:
-# GEMINI_API_KEY=your_gemini_api_key
+```
 
-# 4. Start the full-stack platform (Express + Vite on Port 3000)
+Open `.env` and add your key:
+
+```
+GEMINI_API_KEY=your_gemini_api_key
+```
+
+Then start the app:
+
+```bash
 npm run dev
 ```
 
-Visit `http://localhost:3000` in your web browser.
+Open http://localhost:3000 in your browser.
 
-### Default Pre-Seeded Accounts:
-- **Security Analyst Profile**: `analyst@securelens.local`
-- **Password**: `SecurityLens2026!`
-*(You can also register a new account anytime via the Sign In modal).*
+### Demo login
+
+- **Email:** `analyst@securelens.local`
+- **Password:** `SecurityLens2026!`
+
+You can also create your own account from the Sign In window.
 
 ---
 
-## 5. Running Automated Tests
+## AI setup
 
-Secure Lens includes an automated test runner validating SSRF blocking, DNS verification, cryptographic password hashing, token expiration, finding deduplication, and report generation:
+The AI runs on the server through the `@google/genai` library. The default model is `gemini-3.8-flash`, and you can change it with the `AI_MODEL` setting.
+
+Your API key stays on the server. It is never sent to the browser or written to logs.
+
+To check that the AI is working, go to **Settings > AI Security Engine Status** and click **Test AI Connection**.
+
+---
+
+## Reports
+
+You can export the results of any finished scan as:
+
+- **HTML:** a printable report with a summary, security score, method, findings, suggested fixes and limitations.
+- **JSON:** structured data for other tools, such as ticketing systems or CI/CD pipelines.
+
+The raw evidence from each scan is kept unchanged and shown separately from the AI's explanations.
+
+---
+
+## Run the tests
 
 ```bash
 npm test
 ```
 
----
-
-## 6. Report Generation
-
-Audit findings can be exported in two formats directly from any completed scan:
-- **Printable Executive HTML Report**: Formal security assessment document with executive summary, posture score, methodology, findings table, code fixes, and limitation disclaimer.
-- **Machine-Readable JSON**: Full structured telemetry export for integration into SIEM, CI/CD pipelines, or ticketing systems.
+The tests cover address blocking, DNS checks, password protection, login expiry, duplicate removal and report creation.
 
 ---
 
-## 7. Authorized Use Policy & Limitations
+## Limitations
 
-1. **Defensive Assessment Only**: Secure Lens is designed exclusively for defense-in-depth vulnerability discovery and security posture auditing.
-2. **Explicit Authorization**: Only scan domains and web applications that you own or have explicit written permission to test.
-3. **Assessment Limitations**: Automated scanning does not substitute for deep manual penetration testing, business logic reviews, or complete source code reviews.
-4. **Separation of Evidence**: All scanner findings are strictly segregated from AI-generated interpretations. Observable raw evidence is preserved verbatim.
+Secure Lens is a defensive tool. An automated scan can't find everything, and it doesn't replace manual penetration testing, business logic reviews or a full code review.
 
 ---
 
-## 8. License
+## License
 
-Apache 2.0 License.
+Apache 2.0
